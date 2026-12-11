@@ -93,6 +93,8 @@ type pairFlow struct {
 	onPaired  func()
 	cur       *pairRun // live session, nil when none
 	lastStart time.Time
+	// obs receives session events (fork.go); set once in New, nil upstream.
+	obs pairObserver
 }
 
 func newPairFlow(driver pairDriver, cache *PairCache) *pairFlow {
@@ -171,12 +173,16 @@ func (f *pairFlow) launch(run *pairRun) error {
 
 	onQR := func(code string) {
 		f.mu.Lock()
-		defer f.mu.Unlock()
 		if f.cur != run {
+			f.mu.Unlock()
 			return
 		}
 		f.cache.SetQR(code)
 		run.markReady()
+		f.mu.Unlock()
+		if f.obs != nil {
+			f.obs.qr(ctx, run, code)
+		}
 	}
 	onSuccess := func() {
 		f.mu.Lock()
@@ -191,11 +197,22 @@ func (f *pairFlow) launch(run *pairRun) error {
 		if onPaired != nil {
 			onPaired()
 		}
+		if f.obs != nil {
+			f.obs.paired()
+		}
 	}
-	onExpired := func() { f.end(run) }
+	onExpired := func() {
+		f.end(run)
+		if f.obs != nil {
+			f.obs.expired(ctx)
+		}
+	}
 
 	if err := f.driver.StartPairing(ctx, onQR, onSuccess, onExpired); err != nil {
 		f.end(run)
+		if f.obs != nil {
+			f.obs.expired(ctx)
+		}
 		return err
 	}
 	return nil

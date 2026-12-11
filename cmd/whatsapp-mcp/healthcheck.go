@@ -13,6 +13,7 @@ import (
 func runHealthcheck(args []string) int {
 	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
 	addr := fs.String("addr", "", "local daemon address (default: WHATSAPP_MCP_ADDR or 127.0.0.1:8765)")
+	live := fs.Bool("live", false, "probe liveness (/healthz) instead of readiness (/readyz): healthy while unpaired")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 2
 	}
@@ -45,7 +46,11 @@ func runHealthcheck(args []string) int {
 			return http.ErrUseLastResponse
 		},
 	}
-	target := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/readyz"}
+	path := "/readyz"
+	if *live {
+		path = "/healthz"
+	}
+	target := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: path}
 	resp, err := httpClient.Get(target.String())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "healthcheck: daemon unreachable")

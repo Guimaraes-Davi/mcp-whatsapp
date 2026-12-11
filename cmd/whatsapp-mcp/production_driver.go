@@ -226,6 +226,19 @@ func (p *productionDriver) Connect(ctx context.Context, onLoggedOut func()) erro
 
 func (p *productionDriver) Logout(ctx context.Context) error { return p.c.Logout(ctx) }
 
+// PairedJID reports the paired account's JID for the daemon's pairing log
+// (fork addition); "" while unpaired.
+func (p *productionDriver) PairedJID() string {
+	if p.c == nil {
+		return ""
+	}
+	wa := p.c.WA()
+	if wa == nil || wa.Store == nil || wa.Store.ID == nil {
+		return ""
+	}
+	return wa.Store.ID.String()
+}
+
 // PairPhone lets the daemon's /pair/code endpoint trigger the WhatsApp
 // "link with phone number" flow on the underlying client.
 func (p *productionDriver) PairPhone(ctx context.Context, phone string) (string, error) {

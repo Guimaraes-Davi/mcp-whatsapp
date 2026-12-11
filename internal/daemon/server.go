@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +58,15 @@ type Config struct {
 	AuthToken string
 	// PublicOrigin is an optional HTTPS browser origin for bearer-authenticated proxies.
 	PublicOrigin string
+
+	// Fork additions (fork.go). AllowedHosts are extra Host names accepted
+	// with bearer authentication. PairPhone, or PairInLog, makes the daemon
+	// pair from its log and renew expired pairing sessions. Log defaults to
+	// os.Stderr.
+	AllowedHosts []string
+	PairPhone    string
+	PairInLog    bool
+	Log          io.Writer
 }
 
 // Server is the long-lived daemon process. Safe for a single Run call.
@@ -63,6 +74,7 @@ type Server struct {
 	cfg   Config
 	cache *PairCache
 	flow  *pairFlow
+	auto  *autoPair // fork.go; nil unless pairing from the log is enabled
 
 	mu         sync.Mutex
 	httpServer *http.Server
@@ -86,12 +98,21 @@ func New(cfg Config) (*Server, error) {
 		cfg.PublicOrigin = authority
 	}
 	cache := NewPairCache()
-	return &Server{
+	s := &Server{
 		cfg:        cfg,
 		cache:      cache,
 		flow:       newPairFlow(cfg.Driver, cache),
 		listenerOK: make(chan struct{}),
-	}, nil
+	}
+	if cfg.PairPhone != "" || cfg.PairInLog {
+		out := cfg.Log
+		if out == nil {
+			out = os.Stderr
+		}
+		s.auto = newAutoPair(s.flow, cfg.Driver, cfg.PairPhone, out)
+		s.flow.obs = s.auto
+	}
+	return s, nil
 }
 
 // Cache exposes the pair cache so the MCP server can answer pairing_status
@@ -157,6 +178,9 @@ func (s *Server) Run(ctx context.Context) error {
 		bindHost = ""
 	}
 	rootHandler := authorityMiddleware(requestLimitMiddleware(authMiddleware(mcpDeadlineMiddleware(mcpAvailabilityMiddleware(mux, s.cfg.Driver)), s.cfg.AuthToken)), bindHost, port, s.cfg.PublicOrigin)
+	if s.cfg.AuthToken != "" && len(s.cfg.AllowedHosts) > 0 {
+		rootHandler = allowedHostsMiddleware(rootHandler, s.cfg.AllowedHosts, port)
+	}
 
 	s.mu.Lock()
 	s.httpServer = &http.Server{
@@ -228,6 +252,9 @@ func (s *Server) bootDriver(ctx context.Context) error {
 func (s *Server) onLoggedOut() func() {
 	return func() {
 		s.cache.Reset()
+		if s.auto != nil {
+			s.auto.loggedOut()
+		}
 		_ = s.flow.start()
 	}
 }

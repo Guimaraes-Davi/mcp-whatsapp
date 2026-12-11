@@ -58,6 +58,11 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	fork, err := loadForkConfig(os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
+		return 2
+	}
 	fullHistory, fullHistoryErr := resolveFullHistory(fs, *fullHistoryFlag, os.Getenv)
 	if fullHistoryErr != nil {
 		fmt.Fprintf(os.Stderr, "serve: %v\n", fullHistoryErr)
@@ -137,6 +142,7 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 		Redactor:         redactor,
 		LabelsEnabled:    labelsEnabled,
 		FullHistory:      fullHistory,
+		RateLimiter:      fork.rateLimiter(),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init client: %v\n", err)
@@ -160,6 +166,9 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 		Driver:       drv,
 		AuthToken:    authToken,
 		PublicOrigin: os.Getenv("WHATSAPP_MCP_PUBLIC_ORIGIN"),
+		AllowedHosts: fork.AllowedHosts,
+		PairPhone:    fork.PairPhone,
+		PairInLog:    fork.pairInLog,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "daemon.New: %v\n", err)
@@ -167,12 +176,14 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 	}
 
 	var mcpServer *mcpsrv.Server
+	forkOpt := mcpsrv.WithFork(fork.mcpConfig(allowedMediaRoot))
 	if readOnly {
-		mcpServer = mcpsrv.NewReadOnlyServer(c, d.Cache(), labelsEnabled)
+		mcpServer = mcpsrv.NewReadOnlyServer(c, d.Cache(), labelsEnabled, forkOpt)
 		fmt.Fprintln(os.Stderr, "read-only mode: WhatsApp mutation tools are disabled; /pair remains available to the operator")
 	} else {
-		mcpServer = mcpsrv.NewServer(c, d.Cache(), labelsEnabled)
+		mcpServer = mcpsrv.NewServer(c, d.Cache(), labelsEnabled, forkOpt)
 	}
+	fork.logSummary(os.Stderr)
 	if labelsEnabled {
 		fmt.Fprintln(os.Stderr, "WhatsApp Business label sync and tools are enabled")
 	}
