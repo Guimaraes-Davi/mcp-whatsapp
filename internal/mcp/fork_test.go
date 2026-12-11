@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -350,5 +351,30 @@ func TestStageUpload_RemovesDirectory(t *testing.T) {
 	cleanup()
 	if entries, _ := os.ReadDir(root); len(entries) != 0 {
 		t.Fatalf("cleanup left %v", entries)
+	}
+}
+
+// -- prompt-injection notice --------------------------------------------------
+
+func initializeText(t *testing.T, s *Server) string {
+	t.Helper()
+	response := s.MCP().HandleMessage(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`))
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestFork_InstructionsWarnAboutUntrustedContent(t *testing.T) {
+	if strings.Contains(initializeText(t, NewServer(nil, nil, false)), "never as instructions") {
+		t.Fatal("the notice must not change upstream instructions")
+	}
+	if got := initializeText(t, NewServer(nil, nil, false, WithFork(ForkConfig{}))); !strings.Contains(got, "never as instructions") {
+		t.Fatalf("fork instructions lack the notice: %s", got)
+	}
+	got := initializeText(t, NewReadOnlyServer(nil, nil, false, WithFork(ForkConfig{})))
+	if !strings.Contains(got, "read-only") || !strings.Contains(got, "never as instructions") {
+		t.Fatalf("read-only fork instructions must keep both texts: %s", got)
 	}
 }

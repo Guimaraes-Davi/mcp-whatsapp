@@ -51,16 +51,17 @@ func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled boo
 	if readOnly {
 		instructions = "This server is in read-only mode: tools cannot send messages or mutate the WhatsApp account. Downloads and history requests can still retrieve data and write the local cache. An explicit media download may ask your own phone to re-upload an expired attachment; it never notifies the sender or chat. Pairing remains an operator action through /pair."
 	}
+	s := &Server{client: c, cache: cache, readOnly: readOnly, labelsEnabled: labelsEnabled}
+	for _, opt := range opts {
+		opt(s)
+	}
 	mcpSrv := server.NewMCPServer(
 		"whatsapp",
 		Version,
 		server.WithToolCapabilities(true),
-		server.WithInstructions(instructions),
+		server.WithInstructions(s.forkInstructions(instructions)),
 	)
-	s := &Server{client: c, mcp: mcpSrv, cache: cache, readOnly: readOnly, labelsEnabled: labelsEnabled}
-	for _, opt := range opts {
-		opt(s)
-	}
+	s.mcp = mcpSrv
 	s.registerTools()
 	if readOnly {
 		for name := range s.mcp.ListTools() {
