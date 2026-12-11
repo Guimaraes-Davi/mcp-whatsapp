@@ -1,0 +1,70 @@
+# WhatsApp MCP (fork Guimaraes-Davi/mcp-whatsapp) atrás do mcp-auth-proxy.
+# Feito para o build pack "Docker Compose" do Coolify: só o serviço `auth`
+# recebe domínio; o `whatsapp` não publica porta nenhuma. Passo a passo em
+# DEPLOY-COOLIFY.md e lista de variáveis em .env.example.
+#
+#   claude.ai / Claude Code
+#     -> https://${ZAP_DOMAIN}/mcp   (Traefik do Coolify, TLS)
+#     -> auth:8080                   (OAuth 2.1 + senha; acrescenta o Bearer)
+#     -> http://whatsapp:8765/mcp    (rede interna do compose)
+
+services:
+  whatsapp:
+    build:
+      context: .
+      args:
+        VERSION: fork
+    command: ["serve", "-addr", "0.0.0.0:8765", "-allow-remote"]
+    environment:
+      # Segredo compartilhado com o `auth` (PROXY_BEARER_TOKEN).
+      WHATSAPP_MCP_TOKEN: ${WHATSAPP_MCP_TOKEN:?defina WHATSAPP_MCP_TOKEN}
+      # Número do WhatsApp (55 + DDD + número) para o código de pareamento no log.
+      WHATSAPP_PAIR_PHONE: ${WHATSAPP_PAIR_PHONE:-}
+      # Sem número, o QR sai no log como texto.
+      WHATSAPP_MCP_PAIR_IN_LOG: "1"
+      # O proxy chega como Host "whatsapp:8765" e o navegador como a origem pública.
+      WHATSAPP_MCP_ALLOWED_HOSTS: whatsapp
+      WHATSAPP_MCP_PUBLIC_ORIGIN: https://${ZAP_DOMAIN:?defina ZAP_DOMAIN}
+      WHATSAPP_MCP_READ_ONLY: ${WHATSAPP_MCP_READ_ONLY:-1}
+      WHATSAPP_MCP_MAX_MEDIA_MB: ${WHATSAPP_MCP_MAX_MEDIA_MB:-10}
+      WHATSAPP_MCP_MAX_UPLOAD_KB: ${WHATSAPP_MCP_MAX_UPLOAD_KB:-512}
+      WHATSAPP_MCP_BLOCKED_CHATS: ${WHATSAPP_MCP_BLOCKED_CHATS:-}
+      WHATSAPP_MCP_MAX_SENDS_PER_HOUR: ${WHATSAPP_MCP_MAX_SENDS_PER_HOUR:-30}
+      WHATSAPP_MCP_MAX_CHATS_PER_HOUR: ${WHATSAPP_MCP_MAX_CHATS_PER_HOUR:-15}
+      WHATSAPP_MCP_DISABLED_TOOLS: ${WHATSAPP_MCP_DISABLED_TOOLS:-}
+    volumes:
+      - whatsapp-store:/home/app/store
+    restart: unless-stopped
+    # Liveness, não readiness: sem pareamento o serviço continua healthy, para
+    # ninguém reiniciar o container no meio do pareamento.
+    healthcheck:
+      test: ["CMD", "whatsapp-mcp", "healthcheck", "-live"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  auth:
+    image: ghcr.io/sigbit/mcp-auth-proxy:2.11.1
+    # Destino sem caminho: o proxy repete o caminho pedido (/mcp) no destino.
+    command: ["http://whatsapp:8765"]
+    environment:
+      EXTERNAL_URL: https://${ZAP_DOMAIN:?defina ZAP_DOMAIN}
+      NO_AUTO_TLS: "true"
+      LISTEN: ":8080"
+      PASSWORD: ${AUTH_PASSWORD:?defina AUTH_PASSWORD}
+      PROXY_BEARER_TOKEN: ${WHATSAPP_MCP_TOKEN:?defina WHATSAPP_MCP_TOKEN}
+      HTTP_STREAMING_ONLY: "true"
+      TRUSTED_PROXIES: 172.16.0.0/12,10.0.0.0/8
+      DATA_PATH: /data
+    volumes:
+      - auth-data:/data
+    depends_on:
+      - whatsapp
+    restart: unless-stopped
+    expose:
+      - "8080"
+
+volumes:
+  whatsapp-store:
+  auth-data:
