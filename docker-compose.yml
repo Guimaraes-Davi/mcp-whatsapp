@@ -17,14 +17,14 @@ services:
     command: ["serve", "-addr", "0.0.0.0:8765", "-allow-remote"]
     environment:
       # Segredo compartilhado com o `auth` (PROXY_BEARER_TOKEN).
-      WHATSAPP_MCP_TOKEN: ${WHATSAPP_MCP_TOKEN:?defina WHATSAPP_MCP_TOKEN}
+      WHATSAPP_MCP_TOKEN: ${WHATSAPP_MCP_TOKEN:?}
       # Número do WhatsApp (55 + DDD + número) para o código de pareamento no log.
       WHATSAPP_PAIR_PHONE: ${WHATSAPP_PAIR_PHONE:-}
       # Sem número, o QR sai no log como texto.
       WHATSAPP_MCP_PAIR_IN_LOG: "1"
       # O proxy chega como Host "whatsapp:8765" e o navegador como a origem pública.
       WHATSAPP_MCP_ALLOWED_HOSTS: whatsapp
-      WHATSAPP_MCP_PUBLIC_ORIGIN: https://${ZAP_DOMAIN:?defina ZAP_DOMAIN}
+      WHATSAPP_MCP_PUBLIC_ORIGIN: https://${ZAP_DOMAIN:?}
       WHATSAPP_MCP_READ_ONLY: ${WHATSAPP_MCP_READ_ONLY:-1}
       WHATSAPP_MCP_MAX_MEDIA_MB: ${WHATSAPP_MCP_MAX_MEDIA_MB:-10}
       WHATSAPP_MCP_MAX_UPLOAD_KB: ${WHATSAPP_MCP_MAX_UPLOAD_KB:-512}
@@ -49,11 +49,11 @@ services:
     # Destino sem caminho: o proxy repete o caminho pedido (/mcp) no destino.
     command: ["http://whatsapp:8765"]
     environment:
-      EXTERNAL_URL: https://${ZAP_DOMAIN:?defina ZAP_DOMAIN}
+      EXTERNAL_URL: https://${ZAP_DOMAIN:?}
       NO_AUTO_TLS: "true"
       LISTEN: ":8080"
-      PASSWORD: ${AUTH_PASSWORD:?defina AUTH_PASSWORD}
-      PROXY_BEARER_TOKEN: ${WHATSAPP_MCP_TOKEN:?defina WHATSAPP_MCP_TOKEN}
+      PASSWORD: ${AUTH_PASSWORD:?}
+      PROXY_BEARER_TOKEN: ${WHATSAPP_MCP_TOKEN:?}
       HTTP_STREAMING_ONLY: "true"
       TRUSTED_PROXIES: 172.16.0.0/12,10.0.0.0/8
       DATA_PATH: /data
