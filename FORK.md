@@ -17,11 +17,22 @@ Os padrões que você quer no servidor (read-only, 10 MB, 512 KB, 30/15 por hora
 | `WHATSAPP_MCP_PAIR_IN_LOG` | Sem número, escreve o QR no log como texto, com a mesma renovação | Idem |
 | `WHATSAPP_MCP_ALLOWED_HOSTS` | Aceita esses nomes no cabeçalho Host (ex.: `whatsapp`, o nome do serviço no compose). Só com `-allow-remote` e token | 403 `host not allowed` para qualquer Host que não seja loopback |
 | `WHATSAPP_MCP_MAX_MEDIA_MB` | `download_media` devolve o arquivo: imagem como `image`, o resto como `EmbeddedResource` (`blob` base64, `mimeType`, `_meta.filename`). Acima do limite, só texto com tamanho e motivo | Só imagem e áudio até 5 MiB |
-| `WHATSAPP_MCP_MAX_UPLOAD_KB` | `send_file` aceita `content_base64` + `filename`; grava num diretório temporário privado dentro do media root, envia e apaga. Máximo 700, por causa do limite de 1 MiB por requisição | Só `media_path` |
+| `WHATSAPP_MCP_MAX_UPLOAD_KB` | `send_file` aceita `content_base64` + `filename`; grava num diretório temporário privado dentro do media root, envia e apaga. Máximo 700, por causa do limite de 1 MiB por requisição. Também liga a tool `forward_media` (abaixo) | Só `media_path`, sem `forward_media` |
 | `WHATSAPP_MCP_BLOCKED_CHATS` | JIDs ou números. Somem de `list_chats`, `list_messages`, `search_contacts`, `list_groups` e `list_chats_by_label`; qualquer tool com `chat_jid`, `recipient` ou `jid` bloqueado, e o recurso `whatsapp://media/…`, devolve erro. Número brasileiro casa com e sem o nono dígito; LID é resolvido para telefone | Nada bloqueado |
 | `WHATSAPP_MCP_MAX_SENDS_PER_HOUR` | Teto de envios por hora do limitador do upstream | 30 (padrão do upstream) |
 | `WHATSAPP_MCP_MAX_CHATS_PER_HOUR` | Teto de conversas distintas por hora. A recusa diz quando libera (`retry in 12m, at 15:04 UTC`) | Sem teto de conversas |
 | `WHATSAPP_MCP_DISABLED_TOOLS` | Tools que não são registradas. Nome desconhecido impede o `serve` de subir | Todas registradas |
+
+## Tool nova: `forward_media`
+
+Manda a mídia (imagem, vídeo, áudio ou documento) de uma mensagem que já está numa conversa para outro destinatário. O servidor baixa o arquivo do WhatsApp para o cache, copia com o nome original para um diretório temporário privado no media root, envia pelo caminho normal do `send_file` e apaga a cópia. O arquivo não passa pelo cliente, então o tamanho não depende do `WHATSAPP_MCP_MAX_UPLOAD_KB` nem do que o modelo consegue escrever num argumento: o limite é o do WhatsApp.
+
+Uso típico pelo claude.ai: mandar o PDF para o próprio número, achar a mensagem com `list_messages` e pedir o `forward_media` para o destinatário.
+
+- Liga junto com `WHATSAPP_MCP_MAX_UPLOAD_KB` e precisa do media root. Fica fora do modo read-only e some quando `send_file` ou `forward_media` está em `WHATSAPP_MCP_DISABLED_TOOLS`.
+- Passa pelo limitador (é um envio como outro qualquer) e pelos chats bloqueados, tanto em `chat_jid` (origem) quanto em `recipient`.
+- A legenda da mensagem original não é copiada; `caption` é opcional. O tipo sai da extensão, como no `send_file`: documento com nome `.pdf` continua documento.
+- Mensagem apagada para mim (`deleted_for_me`) é recusada pelo mesmo caminho do `download_media`.
 
 Com o fork ligado (o `serve` sempre liga), as instruções do servidor MCP ganham o aviso de que texto de mensagem, legenda, arquivo e nomes vêm de outras pessoas e nunca viram instrução.
 
@@ -37,9 +48,10 @@ Novos (o grosso do trabalho):
 - `internal/ratelimit/chats.go` — teto de conversas distintas por hora
 - `internal/mcp/fork.go` — chats bloqueados, tools desativadas, anotações, teto de participantes, aviso nas instruções
 - `internal/mcp/fork_media.go` — `download_media` com o arquivo e `send_file` com base64
+- `internal/mcp/fork_forward.go` — tool `forward_media`
 - `internal/daemon/fork.go` — pareamento pelo log e Host do proxy
 - `cmd/whatsapp-mcp/serve_fork.go` — liga tudo no `serve`
-- testes: `*_fork_test.go`, `fork_test.go`, `chats_test.go`, `forkcfg_test.go`
+- testes: `*_fork_test.go`, `fork_test.go`, `fork_forward_test.go`, `chats_test.go`, `forkcfg_test.go`
 - `docker-compose.yml`, `.env.example`, `DEPLOY-COOLIFY.md`, `FORK.md`
 
 Do upstream, com ganchos de poucas linhas (onde podem aparecer conflitos num merge):

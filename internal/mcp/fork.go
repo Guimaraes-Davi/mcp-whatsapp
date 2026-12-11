@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -58,7 +59,7 @@ func (s *Server) forkInstructions(upstream string) string {
 // reject typos in WHATSAPP_MCP_DISABLED_TOOLS at startup.
 func KnownTool(name string) bool {
 	_, ok := readOnlyToolAccess[name]
-	return ok
+	return ok || forkMutationTools[name]
 }
 
 // maxParticipantsPerCall caps update_group_participants, so one call can
@@ -124,6 +125,12 @@ func (s *Server) applyFork() {
 	if s.client != nil && s.client.Store() != nil {
 		st := s.client.Store()
 		p.resolvePhone = st.ResolveJIDToPhone
+	}
+	// forward_media goes with the base64 upload and before the disabled-tools
+	// and blocked-chat passes, so both apply to it. Disabling send_file also
+	// keeps it out.
+	if p.cfg.MaxUploadBytes > 0 && !slices.Contains(p.cfg.DisabledTools, "send_file") {
+		s.forkForwardMedia(p.cfg.MediaRoot)
 	}
 	if len(p.cfg.DisabledTools) > 0 {
 		s.mcp.DeleteTools(p.cfg.DisabledTools...)

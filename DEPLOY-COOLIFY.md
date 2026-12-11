@@ -140,7 +140,9 @@ Com tudo estável:
 
 Os limites continuam valendo: 30 envios por hora, 15 conversas diferentes por hora e, do upstream, **45 segundos entre dois envios quaisquer** (90 s para quem nunca te mandou mensagem). Ao estourar, a tool responde `rate limited: … retry in 12m, at 15:04 UTC`.
 
-Com o envio ligado, o `send_file` também aceita o arquivo em base64 (até `WHATSAPP_MCP_MAX_UPLOAD_KB`), porque o claude.ai não enxerga o disco do servidor.
+Com o envio ligado, o `send_file` também aceita o arquivo em base64 (até `WHATSAPP_MCP_MAX_UPLOAD_KB`), porque o claude.ai não enxerga o disco do servidor. Na prática o base64 só serve para arquivo pequeno: o modelo precisa escrever o arquivo inteiro como texto no argumento.
+
+Para arquivo de qualquer tamanho (um PDF, por exemplo), use a tool `forward_media`, que liga junto com o `WHATSAPP_MCP_MAX_UPLOAD_KB`: mande o arquivo para o seu próprio número pelo celular e peça ao Claude para encaminhar. O servidor baixa o arquivo do WhatsApp e envia de novo, sem o arquivo passar pelo Claude.
 
 ## 10. Quando o vínculo cair
 
