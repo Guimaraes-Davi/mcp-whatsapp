@@ -42,10 +42,10 @@ O primeiro é o `WHATSAPP_MCP_TOKEN`; o segundo, a `AUTH_PASSWORD` (a senha que 
 
 Na configuração do recurso, em **Services**:
 
-- `auth` → **Domains**: `https://zap.davi-guimaraes.com:8080` (troque `zap` pelo subdomínio que quiser). O `:8080` diz ao Traefik a porta do container; o endereço público continua sendo `https://zap.davi-guimaraes.com`, sem porta.
+- `auth` → **Domains**: `https://zap.exemplo.com:8080` (troque pelo seu domínio e pelo subdomínio que quiser). O `:8080` diz ao Traefik a porta do container; o endereço público continua sendo `https://zap.exemplo.com`, sem porta.
 - `whatsapp` → deixe **sem domínio**.
 
-O DNS `*.davi-guimaraes.com` já aponta para o VPS, então não precisa criar registro novo. O certificado sai sozinho pelo Traefik.
+Com o DNS curinga do seu domínio (`*.seu-dominio`) já apontando para o VPS, não precisa criar registro novo. O certificado sai sozinho pelo Traefik.
 
 ## 4. Variáveis de ambiente
 
@@ -53,7 +53,7 @@ Na aba **Environment Variables** o Coolify já lista as variáveis do compose. P
 
 | Variável | Obrigatória | Padrão | Exemplo | Como gerar ou o que pôr |
 |---|---|---|---|---|
-| `ZAP_DOMAIN` | sim | — | `zap.davi-guimaraes.com` | O mesmo domínio do passo 3, **sem** `https://` e **sem** `:8080` |
+| `ZAP_DOMAIN` | sim | — | `zap.exemplo.com` | O mesmo domínio do passo 3, **sem** `https://` e **sem** `:8080` |
 | `WHATSAPP_MCP_TOKEN` | sim | — | `9f2c…` (64 caracteres) | `openssl rand -hex 32` |
 | `AUTH_PASSWORD` | sim | — | `kQ3…` | `openssl rand -base64 24`; marque como secreta |
 | `WHATSAPP_PAIR_PHONE` | recomendada | vazio | `5585999998888` | Seu número com 55 e DDD, só dígitos. Vazio = QR no log |
@@ -99,13 +99,13 @@ Logo depois de parear, o WhatsApp manda o histórico recente aos poucos. Deixe o
 No navegador ou no terminal:
 
 ```bash
-curl https://zap.davi-guimaraes.com/.well-known/oauth-protected-resource
+curl https://zap.exemplo.com/.well-known/oauth-protected-resource
 ```
 
-Tem que voltar um JSON com `"resource":"https://zap.davi-guimaraes.com/"`. E, sem login, o `/mcp` recusa:
+Tem que voltar um JSON com `"resource":"https://zap.exemplo.com/"`. E, sem login, o `/mcp` recusa:
 
 ```bash
-curl -i -X POST https://zap.davi-guimaraes.com/mcp
+curl -i -X POST https://zap.exemplo.com/mcp
 ```
 
 A resposta esperada é `401` com `{"error":"Unauthorized"}`.
@@ -115,7 +115,7 @@ A resposta esperada é `401` com `{"error":"Unauthorized"}`.
 ### claude.ai (web, desktop e celular)
 
 1. No claude.ai pelo navegador: **Settings** → **Connectors** → **Add custom connector**.
-2. Nome: `WhatsApp`. URL: `https://zap.davi-guimaraes.com/mcp`.
+2. Nome: `WhatsApp`. URL: `https://zap.exemplo.com/mcp`.
 3. **Connect** abre a tela de login do MCP Auth Proxy. Digite a `AUTH_PASSWORD` e depois clique em **Authorize**.
 4. O conector vale também no app desktop e no celular, porque fica na sua conta.
 
@@ -126,7 +126,7 @@ O claude.ai pede aprovação antes das tools marcadas como destrutivas (apagar, 
 ### Claude Code
 
 ```bash
-claude mcp add --transport http --scope user zap https://zap.davi-guimaraes.com/mcp
+claude mcp add --transport http --scope user zap https://zap.exemplo.com/mcp
 ```
 
 Depois, dentro do Claude Code, rode `/mcp`, escolha `zap` e **Authenticate**: abre o navegador na mesma tela de senha.
@@ -160,7 +160,7 @@ Queda de internet sem logout não precisa de nada: a conexão volta sozinha. Se 
 Cada pessoa tem o seu recurso, separado do seu:
 
 1. Repita a seção 2 com o mesmo repositório, em outro recurso.
-2. Outro domínio no `auth` (ex.: `https://zap-maria.davi-guimaraes.com:8080`) e o `ZAP_DOMAIN` correspondente.
+2. Outro domínio no `auth` (ex.: `https://zap-maria.exemplo.com:8080`) e o `ZAP_DOMAIN` correspondente.
 3. **Outro** `WHATSAPP_MCP_TOKEN`, **outra** `AUTH_PASSWORD` e o número dela em `WHATSAPP_PAIR_PHONE`.
 4. Confira em **Storages** que os volumes do recurso novo têm nomes diferentes dos seus. Dois serviços nunca podem usar o mesmo volume de sessão.
 5. A pessoa pareia pelo log do recurso dela e adiciona o conector com o domínio dela.
