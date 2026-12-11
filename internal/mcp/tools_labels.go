@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/sealjay/mcp-whatsapp/internal/store"
 )
 
 // registerLabelTools wires read-only tools for WhatsApp Business labels.
@@ -71,6 +73,7 @@ func (s *Server) registerListChatsByLabel() {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		chats = keepVisible(s.fork, chats, func(c store.LabeledChat) string { return c.JID })
 		return resultJSON(chats)
 	}))
 }

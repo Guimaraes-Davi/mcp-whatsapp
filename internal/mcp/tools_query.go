@@ -43,6 +43,7 @@ func (s *Server) registerSearchContacts() {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		contacts = keepVisible(s.fork, contacts, func(c store.Contact) string { return c.JID })
 		return resultJSON(contacts)
 	}))
 }
@@ -125,6 +126,7 @@ func (s *Server) registerListMessages() {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		msgs = keepVisible(s.fork, msgs, func(m store.Message) string { return m.ChatJID })
 		out := s.client.Store().FormatMessagesList(ctx, msgs, true)
 		if next != "" {
 			out += "next_cursor: " + next + "\n"
@@ -166,6 +168,7 @@ func (s *Server) registerListChats() {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
+		chats = keepVisible(s.fork, chats, func(c store.Chat) string { return c.JID })
 		return resultJSON(chats)
 	}))
 }
@@ -230,6 +233,9 @@ func (s *Server) registerGetMessageContext() {
 		ctxResult, err := s.client.Store().GetMessageContext(ctx, a.MessageID, before, after)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if s.fork.isBlocked(ctxResult.Message.ChatJID) {
+			return mcp.NewToolResultError(errBlockedChat.Error()), nil
 		}
 		return resultJSON(ctxResult)
 	}))

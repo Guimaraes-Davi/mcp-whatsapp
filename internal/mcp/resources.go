@@ -49,6 +49,9 @@ func (s *Server) handleMediaResource(ctx context.Context, req mcp.ReadResourceRe
 	if err != nil {
 		return nil, fmt.Errorf("invalid whatsapp media URI %q: %w", req.Params.URI, err)
 	}
+	if s.fork.isBlocked(chatJID) {
+		return nil, errBlockedChat
+	}
 	r := s.client.DownloadWithMediaRetry(ctx, messageID, chatJID, "")
 	if !r.Success {
 		return nil, fmt.Errorf("download media for %s/%s: %s", chatJID, messageID, r.Message)

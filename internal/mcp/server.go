@@ -27,6 +27,7 @@ type Server struct {
 	cache         pairingCache
 	readOnly      bool
 	labelsEnabled bool
+	fork          *forkPolicy // fork additions (fork.go); nil when not enabled
 }
 
 // NewServer constructs an MCP server with all tools registered against the
@@ -36,16 +37,16 @@ type Server struct {
 // -ldflags build version so the two cannot drift.
 var Version = "dev"
 
-func NewServer(c *client.Client, cache pairingCache, labelsEnabled bool) *Server {
-	return newServer(c, cache, false, labelsEnabled)
+func NewServer(c *client.Client, cache pairingCache, labelsEnabled bool, opts ...Option) *Server {
+	return newServer(c, cache, false, labelsEnabled, opts...)
 }
 
 // NewReadOnlyServer excludes tools that can mutate the WhatsApp account.
-func NewReadOnlyServer(c *client.Client, cache pairingCache, labelsEnabled bool) *Server {
-	return newServer(c, cache, true, labelsEnabled)
+func NewReadOnlyServer(c *client.Client, cache pairingCache, labelsEnabled bool, opts ...Option) *Server {
+	return newServer(c, cache, true, labelsEnabled, opts...)
 }
 
-func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled bool) *Server {
+func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled bool, opts ...Option) *Server {
 	instructions := ""
 	if readOnly {
 		instructions = "This server is in read-only mode: tools cannot send messages or mutate the WhatsApp account. Downloads and history requests can still retrieve data and write the local cache. An explicit media download may ask your own phone to re-upload an expired attachment; it never notifies the sender or chat. Pairing remains an operator action through /pair."
@@ -57,6 +58,9 @@ func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled boo
 		server.WithInstructions(instructions),
 	)
 	s := &Server{client: c, mcp: mcpSrv, cache: cache, readOnly: readOnly, labelsEnabled: labelsEnabled}
+	for _, opt := range opts {
+		opt(s)
+	}
 	s.registerTools()
 	if readOnly {
 		for name := range s.mcp.ListTools() {
@@ -65,6 +69,7 @@ func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled boo
 			}
 		}
 	}
+	s.applyFork()
 	s.registerResources()
 	return s
 }
