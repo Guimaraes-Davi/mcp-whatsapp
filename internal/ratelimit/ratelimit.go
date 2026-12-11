@@ -38,6 +38,9 @@ type Config struct {
 	// minute. The original 17-way parallel fanout died on a usync 429, not a
 	// send 429 — usync has its own, tighter server-side budget.
 	MaxUsyncPerMinute int
+	// MaxChatsPerHour caps distinct chats sent to in any trailing hour
+	// (fork addition, see chats.go). Zero disables the cap.
+	MaxChatsPerHour int
 }
 
 // DefaultConfig returns the limits derived from the incident that motivated
@@ -73,6 +76,7 @@ type Limiter struct {
 	nonContactSends []time.Time // non-contact sends within the trailing hour
 	usyncs          []time.Time // usync lookups within the trailing minute
 	lastSend        time.Time   // zero when no send has been recorded yet
+	chatSends       []chatSend  // fork: last send per chat within the trailing hour
 }
 
 // New returns a Limiter using the wall clock.
@@ -87,6 +91,10 @@ func New(cfg Config) *Limiter {
 func (l *Limiter) AllowSend(isContact bool) Decision {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.allowSendLocked(isContact)
+}
+
+func (l *Limiter) allowSendLocked(isContact bool) Decision {
 	now := l.clock()
 
 	hourAgo := now.Add(-time.Hour)

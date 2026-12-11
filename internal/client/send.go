@@ -114,11 +114,11 @@ func (c *Client) checkSendRate(ctx context.Context, recipientJID types.JID) erro
 		return nil
 	}
 	isContact := c.IsKnownContact(recipientJID)
-	if d := c.limiter.AllowSend(isContact); !d.Allowed {
+	if d := c.limiter.AllowSendTo(recipientJID.ToNonAD().String(), isContact); !d.Allowed {
 		c.log.Warnf("Rate limited: send to %s denied (%s); retry in %s", c.redactor.JID(recipientJID.String()), d.Reason, d.RetryAfter.Round(time.Second))
 		return fmt.Errorf(
-			"rate limited: %s — retry in %s (set the X-Rate-Limit-Override header to bypass; see the daemon rate-limit docs)",
-			d.Reason, d.RetryAfter.Round(time.Second))
+			"rate limited: %s — retry in %s, at %s UTC (set the X-Rate-Limit-Override header to bypass; see the daemon rate-limit docs)",
+			d.Reason, d.RetryAfter.Round(time.Second), time.Now().Add(d.RetryAfter).UTC().Format("15:04"))
 	}
 	return nil
 }
