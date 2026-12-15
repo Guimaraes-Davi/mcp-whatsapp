@@ -1,12 +1,17 @@
 # WhatsApp MCP (fork Guimaraes-Davi/mcp-whatsapp) atrás do mcp-auth-proxy.
-# Feito para o build pack "Docker Compose" do Coolify: só o serviço `auth`
-# recebe domínio; o `whatsapp` não publica porta nenhuma. Passo a passo em
-# DEPLOY-COOLIFY.md e lista de variáveis em .env.example.
+# Feito para o build pack "Docker Compose" do Coolify: o `auth` recebe o
+# domínio do MCP; o `whatsapp` só recebe o domínio de upload (porta 8768), se
+# você ligar o upload por link. Passo a passo em DEPLOY-COOLIFY.md e lista de
+# variáveis em .env.example.
 #
 #   claude.ai / Claude Code
 #     -> https://${ZAP_DOMAIN}/mcp   (Traefik do Coolify, TLS)
 #     -> auth:8080                   (OAuth 2.1 + senha; acrescenta o Bearer)
 #     -> http://whatsapp:8765/mcp    (rede interna do compose)
+#
+#   sandbox do claude.ai (curl, sem OAuth; o token do link é a credencial)
+#     -> https://${UPLOAD_DOMAIN}/u/<token>   (Traefik do Coolify, TLS)
+#     -> whatsapp:8768                        (só PUT /u/<token>; o resto é 404)
 
 services:
   whatsapp:
@@ -32,8 +37,20 @@ services:
       WHATSAPP_MCP_MAX_SENDS_PER_HOUR: ${WHATSAPP_MCP_MAX_SENDS_PER_HOUR:-30}
       WHATSAPP_MCP_MAX_CHATS_PER_HOUR: ${WHATSAPP_MCP_MAX_CHATS_PER_HOUR:-15}
       WHATSAPP_MCP_DISABLED_TOOLS: ${WHATSAPP_MCP_DISABLED_TOOLS:-}
+      # Upload por link (create_upload_link). Sem UPLOAD_DOMAIN fica "https://",
+      # que o serviço entende como desligado; as outras quatro só valem com ele.
+      WHATSAPP_MCP_UPLOAD_ORIGIN: https://${UPLOAD_DOMAIN:-}
+      WHATSAPP_MCP_UPLOAD_ADDR: 0.0.0.0:8768
+      WHATSAPP_MCP_UPLOAD_MAX_MB: ${WHATSAPP_MCP_UPLOAD_MAX_MB:-100}
+      WHATSAPP_MCP_UPLOAD_QUOTA_MB: ${WHATSAPP_MCP_UPLOAD_QUOTA_MB:-1024}
+      WHATSAPP_MCP_UPLOAD_TTL_HOURS: ${WHATSAPP_MCP_UPLOAD_TTL_HOURS:-24}
     volumes:
+      # Sessão, cache e também os uploads (store/uploads/.uploads): disco do
+      # volume, nunca tmpfs, que contaria na memória do container.
       - whatsapp-store:/home/app/store
+    # Porta do upload por link, para o Traefik. A 8765 (MCP) continua sem domínio.
+    expose:
+      - "8768"
     restart: unless-stopped
     # Liveness, não readiness: sem pareamento o serviço continua healthy, para
     # ninguém reiniciar o container no meio do pareamento.
