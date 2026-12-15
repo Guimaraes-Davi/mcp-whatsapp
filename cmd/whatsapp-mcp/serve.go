@@ -175,8 +175,15 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 		return 1
 	}
 
+	uploads, stopUploads, err := fork.startUploads(ctx, cancel, readOnly, allowedMediaRoot, os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
+		return 1
+	}
+	defer func() { _ = stopUploads() }()
+
 	var mcpServer *mcpsrv.Server
-	forkOpt := mcpsrv.WithFork(fork.mcpConfig(allowedMediaRoot))
+	forkOpt := mcpsrv.WithFork(fork.mcpConfig(allowedMediaRoot, uploads))
 	if readOnly {
 		mcpServer = mcpsrv.NewReadOnlyServer(c, d.Cache(), labelsEnabled, forkOpt)
 		fmt.Fprintln(os.Stderr, "read-only mode: WhatsApp mutation tools are disabled; /pair remains available to the operator")

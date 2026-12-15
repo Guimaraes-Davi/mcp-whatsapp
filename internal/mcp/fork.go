@@ -14,6 +14,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/sealjay/mcp-whatsapp/internal/upload"
 )
 
 // ForkConfig carries the fork settings (parsed by internal/forkcfg). The
@@ -29,6 +31,11 @@ type ForkConfig struct {
 	MaxUploadBytes int64
 	// MediaRoot is the daemon's media root, where base64 uploads are staged.
 	MediaRoot string
+	// Uploads enables upload links (create_upload_link, list_uploads,
+	// delete_upload and send_file's as_document/delete_after_send).
+	Uploads *upload.Manager
+	// UploadTTLHours is shown in the create_upload_link description.
+	UploadTTLHours int
 }
 
 // Option configures optional server behaviour.
@@ -59,7 +66,7 @@ func (s *Server) forkInstructions(upstream string) string {
 // reject typos in WHATSAPP_MCP_DISABLED_TOOLS at startup.
 func KnownTool(name string) bool {
 	_, ok := readOnlyToolAccess[name]
-	return ok || forkMutationTools[name]
+	return ok || forkMutationTools[name] || forkReadOnlyTools[name]
 }
 
 // maxParticipantsPerCall caps update_group_participants, so one call can
@@ -132,15 +139,16 @@ func (s *Server) applyFork() {
 	if p.cfg.MaxUploadBytes > 0 && !slices.Contains(p.cfg.DisabledTools, "send_file") {
 		s.forkForwardMedia(p.cfg.MediaRoot)
 	}
+	if p.cfg.Uploads != nil {
+		s.forkUploadTools(p.cfg.Uploads, p.cfg.UploadTTLHours)
+	}
 	if len(p.cfg.DisabledTools) > 0 {
 		s.mcp.DeleteTools(p.cfg.DisabledTools...)
 	}
 	if p.cfg.MaxMediaBytes > 0 {
 		s.forkDownloadMedia(p.cfg.MaxMediaBytes)
 	}
-	if p.cfg.MaxUploadBytes > 0 {
-		s.forkSendFileBase64(p.cfg.MaxUploadBytes, p.cfg.MediaRoot)
-	}
+	s.forkSendFile(p.cfg.MaxUploadBytes, p.cfg.MediaRoot, p.cfg.Uploads)
 	if len(p.blocked) > 0 {
 		s.guardBlockedChats()
 		s.filterListGroups()

@@ -11,6 +11,7 @@ import (
 	"github.com/sealjay/mcp-whatsapp/internal/forkcfg"
 	mcpsrv "github.com/sealjay/mcp-whatsapp/internal/mcp"
 	"github.com/sealjay/mcp-whatsapp/internal/ratelimit"
+	"github.com/sealjay/mcp-whatsapp/internal/upload"
 )
 
 // envPairInLog turns on pairing from the log without a phone number: the
@@ -50,13 +51,15 @@ func (s forkSettings) rateLimiter() *ratelimit.Limiter {
 	return ratelimit.New(ratelimit.DefaultConfig().WithOverrides(s.MaxSendsPerHour, s.MaxChatsPerHour))
 }
 
-func (s forkSettings) mcpConfig(mediaRoot string) mcpsrv.ForkConfig {
+func (s forkSettings) mcpConfig(mediaRoot string, uploads *upload.Manager) mcpsrv.ForkConfig {
 	return mcpsrv.ForkConfig{
 		BlockedChats:   s.BlockedChats,
 		DisabledTools:  s.DisabledTools,
 		MaxMediaBytes:  s.MaxMediaBytes,
 		MaxUploadBytes: s.MaxUploadBytes,
 		MediaRoot:      mediaRoot,
+		Uploads:        uploads,
+		UploadTTLHours: int(s.UploadTTL.Hours()),
 	}
 }
 
@@ -91,6 +94,10 @@ func (s forkSettings) logSummary(w io.Writer) {
 	}
 	if n := len(s.DisabledTools); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d disabled tool(s)", n))
+	}
+	if s.UploadOrigin != "" {
+		parts = append(parts, fmt.Sprintf("upload links via %s (%d MB/file, quota %d MB, kept %dh, listener %s)",
+			s.UploadOrigin, s.UploadMaxBytes>>20, s.UploadQuotaBytes>>20, int(s.UploadTTL.Hours()), s.UploadAddr))
 	}
 	if len(parts) > 0 {
 		fmt.Fprintf(w, "fork settings: %s\n", strings.Join(parts, "; "))

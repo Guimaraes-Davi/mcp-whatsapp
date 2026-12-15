@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -22,7 +21,6 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/sealjay/mcp-whatsapp/internal/client"
-	"github.com/sealjay/mcp-whatsapp/internal/security"
 )
 
 // officeMIME covers the document types WhatsApp users actually send, which
@@ -159,77 +157,6 @@ func humanBytes(n int64) string {
 	default:
 		return fmt.Sprintf("%d bytes", n)
 	}
-}
-
-// forkSendFileBase64 extends send_file with content_base64 + filename. The
-// file is written to a private temporary directory under the media root,
-// sent, and removed. A media_path call still goes to the upstream handler.
-func (s *Server) forkSendFileBase64(maxBytes int64, mediaRoot string) {
-	st := s.mcp.GetTool("send_file")
-	if st == nil || mediaRoot == "" {
-		return // read-only mode, disabled, or no media root to stage in
-	}
-	upstream := st.Handler
-	tool := st.Tool
-	tool.Description += fmt.Sprintf(" Instead of media_path, a client without access to the server's disk can pass the file itself as content_base64 (at most %s of file) together with filename; the server stages it privately, sends it and deletes it.", humanBytes(maxBytes))
-	props := maps.Clone(tool.InputSchema.Properties)
-	props["media_path"] = map[string]any{
-		"type":        "string",
-		"description": "absolute path to the media file under the configured media root (`WHATSAPP_MCP_MEDIA_ROOT`, default `<store>/uploads/`); omit when sending content_base64",
-	}
-	props["content_base64"] = map[string]any{
-		"type":        "string",
-		"description": fmt.Sprintf("the file's bytes as standard base64 (a `data:...;base64,` prefix is accepted); at most %s decoded; use instead of media_path", humanBytes(maxBytes)),
-	}
-	props["filename"] = map[string]any{
-		"type":        "string",
-		"description": "file name with extension, required with content_base64; the extension decides how WhatsApp shows it (e.g. `.jpg` image, `.pdf` document)",
-	}
-	tool.InputSchema.Properties = props
-	tool.InputSchema.Required = []string{"recipient"}
-
-	s.mcp.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		recipient := req.GetString("recipient", "")
-		mediaPath := req.GetString("media_path", "")
-		content := req.GetString("content_base64", "")
-		switch {
-		case recipient == "":
-			return mcp.NewToolResultError("recipient: required"), nil
-		case mediaPath != "" && content != "":
-			return mcp.NewToolResultError("media_path and content_base64: pass only one of them"), nil
-		case mediaPath == "" && content == "":
-			return mcp.NewToolResultError("media_path or content_base64: one of them is required"), nil
-		case mediaPath != "":
-			return upstream(ctx, req)
-		}
-
-		filename := security.SafeFilenameOr(req.GetString("filename", ""), "")
-		if filename == "" || strings.HasPrefix(filename, ".") {
-			return mcp.NewToolResultError("filename: required with content_base64, as a plain file name with an extension"), nil
-		}
-		data, err := decodeUpload(content, maxBytes)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		path, cleanup, err := stageUpload(mediaRoot, filename, data)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		defer cleanup()
-		safePath, err := s.client.ValidateMediaPath(path)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		ctx = withRateLimitOverride(ctx, req)
-		r := s.client.SendMediaWithOptions(ctx, client.SendMediaOptions{
-			Recipient: recipient,
-			Caption:   req.GetString("caption", ""),
-			MediaPath: safePath,
-			ViewOnce:  req.GetBool("view_once", false),
-		})
-		s.maybeMarkChatRead(ctx, r, recipient, req.GetBool("mark_chat_read", false))
-		return resultJSON(r)
-	})
 }
 
 // decodeUpload validates and decodes content_base64. The size is checked on

@@ -23,7 +23,9 @@ import (
 // read-only, and KnownTool accepts them so WHATSAPP_MCP_DISABLED_TOOLS can
 // name them.
 var forkMutationTools = map[string]bool{
-	"forward_media": true,
+	"forward_media":      true,
+	"create_upload_link": true,
+	"delete_upload":      true,
 }
 
 // mediaForwarder is the part of *client.Client that forward_media uses.
