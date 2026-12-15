@@ -6,8 +6,11 @@ package forkcfg
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Environment variable names.
@@ -20,6 +23,24 @@ const (
 	EnvMaxSendsPerHour = "WHATSAPP_MCP_MAX_SENDS_PER_HOUR"
 	EnvMaxChatsPerHour = "WHATSAPP_MCP_MAX_CHATS_PER_HOUR"
 	EnvDisabledTools   = "WHATSAPP_MCP_DISABLED_TOOLS"
+
+	EnvUploadOrigin   = "WHATSAPP_MCP_UPLOAD_ORIGIN"
+	EnvUploadAddr     = "WHATSAPP_MCP_UPLOAD_ADDR"
+	EnvUploadMaxMB    = "WHATSAPP_MCP_UPLOAD_MAX_MB"
+	EnvUploadQuotaMB  = "WHATSAPP_MCP_UPLOAD_QUOTA_MB"
+	EnvUploadTTLHours = "WHATSAPP_MCP_UPLOAD_TTL_HOURS"
+)
+
+// Upload-link defaults and limits. WhatsApp takes videos up to 100 MB and
+// documents up to 2 GB; the quota protects a disk shared with other projects.
+const (
+	DefaultUploadAddr     = "0.0.0.0:8768"
+	DefaultUploadMaxMB    = 100
+	UploadMaxMBLimit      = 2048
+	DefaultUploadQuotaMB  = 1024
+	UploadQuotaMBLimit    = 102400
+	DefaultUploadTTLHours = 24
+	UploadTTLHoursLimit   = 720
 )
 
 // Limits on the configurable values.
@@ -60,6 +81,19 @@ type Config struct {
 	MaxChatsPerHour int
 	// DisabledTools are tool names that are not registered.
 	DisabledTools []string
+
+	// UploadOrigin ("https://host") turns on upload links; "" keeps them off.
+	UploadOrigin string
+	// UploadHost is the exact Host header the upload listener accepts.
+	UploadHost string
+	// UploadAddr is the upload listener's bind address.
+	UploadAddr string
+	// UploadMaxBytes caps one uploaded file.
+	UploadMaxBytes int64
+	// UploadQuotaBytes caps all uploaded files together.
+	UploadQuotaBytes int64
+	// UploadTTL is how long an uploaded file is kept.
+	UploadTTL time.Duration
 }
 
 // Load parses the fork variables through getenv (os.Getenv in production).
@@ -96,7 +130,89 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("%s: %w", EnvMaxChatsPerHour, err)
 	}
 	cfg.DisabledTools = splitList(getenv(EnvDisabledTools))
+	if err := loadUploads(getenv, &cfg); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// loadUploads parses the upload-link variables. The four tuning variables
+// are range-checked even without the origin, so a typo fails at boot, but
+// only the origin turns the feature on: docker-compose always passes the
+// defaults.
+func loadUploads(getenv func(string) string, cfg *Config) error {
+	addr, maxMB, quotaMB, hours, err := parseUploadTuning(getenv)
+	if err != nil {
+		return err
+	}
+	raw := strings.TrimSpace(getenv(EnvUploadOrigin))
+	// docker-compose renders "https://${UPLOAD_DOMAIN:-}" as a bare scheme
+	// when the domain is empty: that means "off".
+	if raw == "" || raw == "https://" {
+		return nil
+	}
+	origin, host, err := parseOrigin(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", EnvUploadOrigin, err)
+	}
+	cfg.UploadOrigin, cfg.UploadHost = origin, host
+
+	cfg.UploadAddr = addr
+	cfg.UploadMaxBytes = int64(maxMB) << 20
+	cfg.UploadQuotaBytes = int64(quotaMB) << 20
+	cfg.UploadTTL = time.Duration(hours) * time.Hour
+	return nil
+}
+
+func parseUploadTuning(getenv func(string) string) (addr string, maxMB, quotaMB, hours int, err error) {
+	addr = strings.TrimSpace(getenv(EnvUploadAddr))
+	if addr == "" {
+		addr = DefaultUploadAddr
+	}
+	if h, port, perr := net.SplitHostPort(addr); perr != nil || port == "" || strings.ContainsAny(h, "/ ") {
+		return "", 0, 0, 0, fmt.Errorf("%s: expected host:port, e.g. %s", EnvUploadAddr, DefaultUploadAddr)
+	}
+	if maxMB, err = parseBoundedDefault(getenv(EnvUploadMaxMB), 1, UploadMaxMBLimit, DefaultUploadMaxMB); err != nil {
+		return "", 0, 0, 0, fmt.Errorf("%s: %w", EnvUploadMaxMB, err)
+	}
+	if quotaMB, err = parseBoundedDefault(getenv(EnvUploadQuotaMB), 1, UploadQuotaMBLimit, DefaultUploadQuotaMB); err != nil {
+		return "", 0, 0, 0, fmt.Errorf("%s: %w", EnvUploadQuotaMB, err)
+	}
+	if quotaMB < maxMB {
+		return "", 0, 0, 0, fmt.Errorf("%s (%d) must be at least %s (%d)", EnvUploadQuotaMB, quotaMB, EnvUploadMaxMB, maxMB)
+	}
+	if hours, err = parseBoundedDefault(getenv(EnvUploadTTLHours), 1, UploadTTLHoursLimit, DefaultUploadTTLHours); err != nil {
+		return "", 0, 0, 0, fmt.Errorf("%s: %w", EnvUploadTTLHours, err)
+	}
+	return addr, maxMB, quotaMB, hours, nil
+}
+
+// parseOrigin accepts "https://host" or "https://host:port" with nothing
+// after it, and returns the canonical origin and the Host header to match.
+func parseOrigin(raw string) (origin, host string, err error) {
+	u, perr := url.Parse(raw)
+	if perr != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", "", fmt.Errorf("%q must be https://host with no path, e.g. https://files.example.com", raw)
+	}
+	host = strings.ToLower(u.Host)
+	name := u.Hostname()
+	if name == "" || strings.ContainsAny(name, "*@ ") || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
+		return "", "", fmt.Errorf("%q has no valid host name", raw)
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return "", "", fmt.Errorf("%q has an invalid port", raw)
+		}
+	}
+	return "https://" + host, host, nil
+}
+
+func parseBoundedDefault(raw string, lo, hi, def int) (int, error) {
+	if strings.TrimSpace(raw) == "" {
+		return def, nil
+	}
+	return parseBounded(raw, lo, hi)
 }
 
 // MaskPhone renders a phone number (or the user part of a JID) for logs:
