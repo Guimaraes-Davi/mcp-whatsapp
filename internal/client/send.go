@@ -34,26 +34,28 @@ type SendMediaOptions struct {
 	Caption   string
 	MediaPath string
 	ViewOnce  bool
+	// AsDocument sends any file as a document (fork, see FORK.md).
+	AsDocument bool
 }
 
 // Send sends a text message.
 func (c *Client) Send(ctx context.Context, recipient, message string) SendResult {
-	return c.send(ctx, recipient, message, "", false)
+	return c.send(ctx, SendMediaOptions{Recipient: recipient, Caption: message})
 }
 
 // SendMediaWithOptions is the extensible entry point for media sends.
 func (c *Client) SendMediaWithOptions(ctx context.Context, opts SendMediaOptions) SendResult {
-	return c.send(ctx, opts.Recipient, opts.Caption, opts.MediaPath, opts.ViewOnce)
+	return c.send(ctx, opts)
 }
 
 // send is the unified implementation shared by Send and SendMediaWithOptions.
-func (c *Client) send(ctx context.Context, recipient, message, mediaPath string, viewOnce bool) SendResult {
+func (c *Client) send(ctx context.Context, opts SendMediaOptions) SendResult {
 	wa := c.waClient()
 	if !wa.IsConnected() {
 		return SendResult{Success: false, Message: "Not connected to WhatsApp"}
 	}
 
-	recipientJID, err := parseRecipient(recipient)
+	recipientJID, err := parseRecipient(opts.Recipient)
 	if err != nil {
 		return SendResult{Success: false, Message: err.Error()}
 	}
@@ -62,9 +64,7 @@ func (c *Client) send(ctx context.Context, recipient, message, mediaPath string,
 		return SendResult{Success: false, Message: err.Error()}
 	}
 
-	return c.sendPrepared(ctx, wa, recipientJID, SendMediaOptions{
-		Recipient: recipient, Caption: message, MediaPath: mediaPath, ViewOnce: viewOnce,
-	}, false)
+	return c.sendPrepared(ctx, wa, recipientJID, opts, false)
 }
 
 // sendPrepared is shared by direct sends and single-use transfer admissions.
@@ -72,7 +72,7 @@ func (c *Client) send(ctx context.Context, recipient, message, mediaPath string,
 func (c *Client) sendPrepared(ctx context.Context, wa *whatsmeow.Client, recipient types.JID, opts SendMediaOptions, transfer bool) SendResult {
 	msg := &waProto.Message{MessageContextInfo: c.ephemeralContextInfoWith(ctx, wa, recipient)}
 	if opts.MediaPath != "" {
-		if err := c.attachMedia(ctx, wa, msg, opts.MediaPath, opts.Caption, opts.ViewOnce); err != nil {
+		if err := c.attachMedia(ctx, wa, msg, opts.MediaPath, opts.Caption, opts.ViewOnce, opts.AsDocument); err != nil {
 			if transfer {
 				return SendResult{Message: "Could not prepare or upload the attachment to WhatsApp"}
 			}
@@ -193,19 +193,29 @@ func parseRecipient(recipient string) (types.JID, error) {
 // When viewOnce is true, the resulting Image/Video/Audio submessage is flagged
 // as view-once. DocumentMessage has no view-once support in WhatsApp clients,
 // so the flag is silently ignored for documents.
-func (c *Client) attachMedia(ctx context.Context, wa *whatsmeow.Client, msg *waProto.Message, mediaPath, caption string, viewOnce bool) error {
+func (c *Client) attachMedia(ctx context.Context, wa *whatsmeow.Client, msg *waProto.Message, mediaPath, caption string, viewOnce, asDocument bool) error {
 	safePath, err := c.ValidateMediaPath(mediaPath)
 	if err != nil {
 		return fmt.Errorf("media_path rejected: %w", err)
 	}
-	mediaData, err := os.ReadFile(safePath)
-	if err != nil {
-		return fmt.Errorf("read media file: %w", err)
-	}
 
 	mediaType, mimeType := mediaTypeFromExt(safePath)
+	if asDocument {
+		mediaType = whatsmeow.MediaDocument
+	}
 
-	resp, err := wa.Upload(ctx, mediaData, mediaType)
+	// Fork: only voice notes are read whole (the Ogg analysis needs the
+	// bytes); everything else streams from disk (uploadStream, send_fork.go).
+	var mediaData []byte
+	var resp whatsmeow.UploadResponse
+	if mediaType == whatsmeow.MediaAudio {
+		if mediaData, err = os.ReadFile(safePath); err != nil {
+			return fmt.Errorf("read media file: %w", err)
+		}
+		resp, err = wa.Upload(ctx, mediaData, mediaType)
+	} else {
+		resp, err = c.uploadStream(ctx, wa, safePath, mediaType)
+	}
 	if err != nil {
 		return fmt.Errorf("Error uploading media: %v", err)
 	}
